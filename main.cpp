@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <vector>
 #include <string>
+#include <cmath>
 
 #ifndef __Main_cpp__
 #define __Main_cpp__
@@ -27,6 +28,16 @@ class MyDriver : public OpenGLViewer
     OpenGLBgEffect *bgEffect = nullptr;
     OpenGLSkybox *skybox = nullptr;
     clock_t startTime;
+    struct Boid {
+        Vector3f pos;
+        Vector3f vel;
+        float scale;
+        int school;
+        OpenGLTriangleMesh* mesh;
+    };
+    std::vector<Boid> boids;
+    std::vector<Vector3f> schoolGoals;
+    float lastTime = 0.f;
 
 public:
     virtual void Initialize()
@@ -50,10 +61,12 @@ public:
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/basic.vert", "shaders/basic.frag", "basic");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/basic.vert", "shaders/environment.frag", "environment");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/stars.vert", "shaders/stars.frag", "stars");
+        OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/ocean.vert", "shaders/ocean.frag", "ocean");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/basic.vert", "shaders/alphablend.frag", "blend");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/billboard.vert", "shaders/alphablend.frag", "billboard");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/terrain.vert", "shaders/terrain.frag", "terrain");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/skybox.vert", "shaders/skybox.frag", "skybox");
+        OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/fish.vert", "shaders/fish.frag", "fish");
 
         //// Load all the textures you need for the scene
         //// In the function call of Add_Shader_From_File(), we specify two names:
@@ -64,14 +77,7 @@ public:
         //// Here "tex_sampler" is the name of the texture sampler2D you used in your shader, and
         //// "tex_name" needs to be one of the texture names you created previously with Add_Texture_From_File()
 
-        OpenGLTextureLibrary::Instance()->Add_Texture_From_File("tex/earth_color.png", "sphere_color");
-        OpenGLTextureLibrary::Instance()->Add_Texture_From_File("tex/earth_normal.png", "sphere_normal");
-        OpenGLTextureLibrary::Instance()->Add_Texture_From_File("tex/bunny_color.jpg", "bunny_color");
-        OpenGLTextureLibrary::Instance()->Add_Texture_From_File("tex/bunny_normal.png", "bunny_normal");
-        OpenGLTextureLibrary::Instance()->Add_Texture_From_File("tex/window.png", "window_color");
-        OpenGLTextureLibrary::Instance()->Add_Texture_From_File("tex/buzz_color.png", "buzz_color");
-        OpenGLTextureLibrary::Instance()->Add_Texture_From_File("tex/star.png", "star_color");
-
+        
         //// Add all the lights you need for the scene (no more than 4 lights)
         //// The four parameters are position, ambient, diffuse, and specular.
         //// The lights you declared here will be synchronized to all shaders in uniform lights.
@@ -79,9 +85,9 @@ public:
         //// You can also create your own lights by directly declaring them in a shader without using Add_Light().
         //// Here we declared three default lights for you. Feel free to add/delete/change them at your will.
 
-        opengl_window->Add_Light(Vector3f(3, 1, 3), Vector3f(0.1, 0.1, 0.1), Vector3f(1, 1, 1), Vector3f(0.5, 0.5, 0.5)); 
-        opengl_window->Add_Light(Vector3f(0, 0, -5), Vector3f(0.1, 0.1, 0.1), Vector3f(0.9, 0.9, 0.9), Vector3f(0.5, 0.5, 0.5));
-        opengl_window->Add_Light(Vector3f(-5, 1, 3), Vector3f(0.1, 0.1, 0.1), Vector3f(0.9, 0.9, 0.9), Vector3f(0.5, 0.5, 0.5));
+        opengl_window->Add_Light(Vector3f(0, 8, 2), Vector3f(0.08, 0.12, 0.15), Vector3f(0.75, 0.9, 0.95), Vector3f(0.5, 0.6, 0.6)); 
+        opengl_window->Add_Light(Vector3f(-5, 2, 4), Vector3f(0.02, 0.05, 0.08), Vector3f(0.2, 0.4, 0.55), Vector3f(0.1, 0.2, 0.25));
+        opengl_window->Add_Light(Vector3f(-5, 2, -4), Vector3f(0.02, 0.05, 0.08), Vector3f(0.15, 0.3, 0.45), Vector3f(0.1, 0.2, 0.2));
 
         //// Add the background / environment
         //// Here we provide you with four default options to create the background of your scene:
@@ -104,8 +110,7 @@ public:
         //// By default, we load a GT buzz + a number of stars
         {
             bgEffect = Add_Interactive_Object<OpenGLBgEffect>();
-            bgEffect->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("stars"));
-            bgEffect->Add_Texture("tex_buzz", OpenGLTextureLibrary::Get_Texture("buzz_color")); // bgEffect can also Add_Texture
+            bgEffect->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("ocean"));
             bgEffect->Initialize();
         }
         
@@ -130,177 +135,12 @@ public:
         }
         */
 
-        //// Background Option (4): Sky sphere
-        //// Here we provide a default implementation of a textured sphere; customize it for your own sky sphere
-        {
-            //// create object by reading an obj mesh
-            auto sphere = Add_Obj_Mesh_Object("obj/sphere.obj");
+        //seafloor?
+        //fish and schools
+        //// Schools of fish (boids)
+        Add_Schools(3, 25);
+        //jellyfish
 
-            //// set object's transform
-            Matrix4f t;
-            t << 1, 0, 0, -1.5,
-                0, 1, 0, -1,
-                0, 0, 1, 0.5,
-                0, 0, 0, 1;
-            sphere->Set_Model_Matrix(t);
-
-            //// set object's material
-            sphere->Set_Ka(Vector3f(0.1, 0.1, 0.1));
-            sphere->Set_Kd(Vector3f(0.7, 0.7, 0.7));
-            sphere->Set_Ks(Vector3f(2, 2, 2));
-            sphere->Set_Shininess(128);
-
-            //// bind texture to object
-            sphere->Add_Texture("tex_color", OpenGLTextureLibrary::Get_Texture("sphere_color"));
-            sphere->Add_Texture("tex_normal", OpenGLTextureLibrary::Get_Texture("sphere_normal"));
-
-            //// bind shader to object
-            sphere->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("basic"));
-        }
-
-        //// Here we load a bunny object with the basic shader to show how to add an object into the scene
-        {
-            //// create object by reading an obj mesh
-            auto bunny = Add_Obj_Mesh_Object("obj/bunny.obj");
-
-            //// set object's transform
-            Matrix4f t;
-            t << 1, 0, 0, 1.5,
-                0, 1, 0, 0,
-                0, 0, 1, 0,
-                0, 0, 0, 1;
-            bunny->Set_Model_Matrix(t);
-
-            //// set object's material
-            bunny->Set_Ka(Vector3f(0.1, 0.1, 0.1));
-            bunny->Set_Kd(Vector3f(0.7, 0.7, 0.7));
-            bunny->Set_Ks(Vector3f(2, 2, 2));
-            bunny->Set_Shininess(128);
-
-            //// bind texture to object
-            bunny->Add_Texture("tex_color", OpenGLTextureLibrary::Get_Texture("bunny_color"));
-            bunny->Add_Texture("tex_normal", OpenGLTextureLibrary::Get_Texture("bunny_normal"));
-
-            //// bind shader to object
-            bunny->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("basic"));
-        }
-
-        //// Here we show an example of adding a mesh with noise-terrain (A6)
-        {
-            //// create object by reading an obj mesh
-            auto terrain = Add_Obj_Mesh_Object("obj/plane.obj");
-
-            //// set object's transform
-            Matrix4f r, s, t;
-            r << 1, 0, 0, 0,
-                0, 0.5, 0.67, 0,
-                0, -0.67, 0.5, 0,
-                0, 0, 0, 1;
-            s << 0.5, 0, 0, 0,
-                0, 0.5, 0, 0,
-                0, 0, 0.5, 0,
-                0, 0, 0, 1;
-            t << 1, 0, 0, -2,
-                 0, 1, 0, 0.5,
-                 0, 0, 1, 0,
-                 0, 0, 0, 1,
-            terrain->Set_Model_Matrix(t * s * r);
-
-            //// set object's material
-            terrain->Set_Ka(Vector3f(0.1f, 0.1f, 0.1f));
-            terrain->Set_Kd(Vector3f(0.7f, 0.7f, 0.7f));
-            terrain->Set_Ks(Vector3f(1, 1, 1));
-            terrain->Set_Shininess(128.f);
-
-            //// bind shader to object (we do not bind texture for this object because we create noise for texture)
-            terrain->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("terrain"));
-        }
-
-        //// Here we show an example of adding a transparent object with alpha blending
-        //// This example will be useful if you implement objects such as tree leaves, grass blades, flower pedals, etc.
-        //// Alpha blending will be turned on automatically if your texture has the alpha channel
-        {
-            //// create object by reading an obj mesh
-            auto sqad = Add_Obj_Mesh_Object("obj/sqad.obj");
-
-            //// set object's transform
-            Matrix4f t;
-            t << 1, 0, 0, -0.5,
-                0, 1, 0, 0,
-                0, 0, 1, 1.5,
-                0, 0, 0, 1;
-            sqad->Set_Model_Matrix(t);
-
-            //// bind texture to object
-            sqad->Add_Texture("tex_color", OpenGLTextureLibrary::Get_Texture("window_color"));
-
-            //// bind shader to object
-            sqad->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("blend"));
-        }
-
-        //// Here we show an example of adding a billboard particle with a star shape using alpha blending
-        //// The billboard is rendered with its texture and is always facing the camera.
-        //// This example will be useful if you plan to implement a CPU-based particle system.
-        {
-            //// create object by reading an obj mesh
-            auto sqad = Add_Obj_Mesh_Object("obj/sqad.obj");
-
-            //// set object's transform
-            Matrix4f t;
-            t << 1, 0, 0, 0,
-                 0, 1, 0, 0,
-                 0, 0, 1, 2.5,
-                 0, 0, 0, 1;
-            sqad->Set_Model_Matrix(t);
-
-            //// bind texture to object
-            sqad->Add_Texture("tex_color", OpenGLTextureLibrary::Get_Texture("star_color"));
-
-            //// bind shader to object
-            sqad->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("billboard"));
-        }
-
-        //// Here we show an example of shading (ray-tracing) a sphere with environment mapping
-        /*
-        {
-            //// create object by reading an obj mesh
-            auto sphere2 = Add_Obj_Mesh_Object("obj/sphere.obj");
-
-            //// set object's transform
-            Matrix4f t;
-            t << .6, 0, 0, 0,
-                0, .6, 0, -.5,
-                0, 0, .6, 1,
-                0, 0, 0, 1;
-            sphere2->Set_Model_Matrix(t);
-
-            //// bind shader to object
-            sphere2->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("environment")); // bind shader to object
-        }
-        */
-
-        //// Here we create a mesh object with two triangle specified using a vertex array and a triangle array.
-        //// This is an example showing how to create a mesh object without reading an .obj file. 
-        //// If you are creating your own L-system, you may use this function to visualize your mesh.
-        {
-            std::vector<Vector3> vertices = { Vector3(0.5, 0, 0), Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(0, 1, 0) };
-            std::vector<Vector3i> elements = { Vector3i(0, 1, 2), Vector3i(0, 2, 3) };
-            auto obj = Add_Tri_Mesh_Object(vertices, elements);
-            // ! you can also set uvs 
-            obj->mesh.Uvs() = { Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1) };
-
-            Matrix4f t;
-            t << 1, 0, 0, -0.5,
-                0, 1, 0, -1.5,
-                0, 0, 1, 0,
-                0, 0, 0, 1;
-
-            obj->Set_Model_Matrix(t);
-
-            obj->Add_Texture("tex_color", OpenGLTextureLibrary::Get_Texture("buzz_color"));
-
-            obj->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("basic"));
-        }
 
         //// This for-loop updates the rendering model for each object on the list
         for (auto &mesh_obj : mesh_object_array){
@@ -339,9 +179,211 @@ public:
         return obj;
     }
 
+        //// Build a low-poly fish procedurally. Nose points +x, total length ~1.
+    OpenGLTriangleMesh* Add_Fish_Object()
+    {
+        std::vector<Vector3> vertices;
+        std::vector<Vector3i> elements;
+
+        const int rings = 10;
+        const int segs = 8;
+
+        //// Nose tip (index 0)
+        vertices.push_back(Vector3(0.5, 0, 0));
+
+        //// Body rings: t goes 0 (nose) -> 1 (tail base), x goes 0.5 -> -0.3
+        for (int i = 1; i <= rings; i++) {
+            double t = (double)i / rings;
+            double x = 0.5 - 0.8 * t;
+            double profile = sin(M_PI * pow(t, 0.6));
+            double h = 0.18 * profile + 0.02;
+            double w = 0.07 * profile + 0.01;
+            for (int j = 0; j < segs; j++) {
+                double a = 2.0 * M_PI * j / segs;
+                vertices.push_back(Vector3(x, h * sin(a), w * cos(a)));
+            }
+        }
+
+        //// Index of vertex j on ring i (rings numbered 1..rings)
+        auto ring = [&](int i, int j) { return 1 + (i - 1) * segs + (j % segs); };
+
+        //// Nose cone
+        for (int j = 0; j < segs; j++)
+            elements.push_back(Vector3i(0, ring(1, j), ring(1, j + 1)));
+
+        //// Body: two triangles between each pair of neighboring rings
+        for (int i = 1; i < rings; i++) {
+            for (int j = 0; j < segs; j++) {
+                int a = ring(i, j), b = ring(i, j + 1);
+                int c = ring(i + 1, j), d = ring(i + 1, j + 1);
+                elements.push_back(Vector3i(a, c, b));
+                elements.push_back(Vector3i(b, c, d));
+            }
+        }
+
+        //// Close the tail end of the body
+        int tailCenter = (int)vertices.size();
+        vertices.push_back(Vector3(-0.3, 0, 0));
+        for (int j = 0; j < segs; j++)
+            elements.push_back(Vector3i(ring(rings, j), tailCenter, ring(rings, j + 1)));
+
+        //// Forked tail fin (flat, in the z = 0 plane)
+        int tb = (int)vertices.size();
+        vertices.push_back(Vector3(-0.28,  0.03, 0));
+        vertices.push_back(Vector3(-0.28, -0.03, 0));
+        vertices.push_back(Vector3(-0.55,  0.22, 0));
+        vertices.push_back(Vector3(-0.55, -0.22, 0));
+        vertices.push_back(Vector3(-0.44,  0.0,  0));
+        elements.push_back(Vector3i(tb + 0, tb + 2, tb + 4));
+        elements.push_back(Vector3i(tb + 0, tb + 4, tb + 1));
+        elements.push_back(Vector3i(tb + 1, tb + 4, tb + 3));
+
+        //// Dorsal fin
+        int df = (int)vertices.size();
+        vertices.push_back(Vector3( 0.20, 0.17, 0));
+        vertices.push_back(Vector3(-0.10, 0.09, 0));
+        vertices.push_back(Vector3(-0.05, 0.32, 0));
+        elements.push_back(Vector3i(df, df + 1, df + 2));
+
+        return Add_Tri_Mesh_Object(vertices, elements);
+    }
+
+        //// Create the fish and give each one a random start near its school's center
+    void Add_Schools(int numSchools, int fishPerSchool)
+    {
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<float> U(-1.f, 1.f);
+        std::vector<Vector3f> colors = {
+            Vector3f(0.55f, 0.65f, 0.70f),   // silver-blue
+            Vector3f(0.70f, 0.60f, 0.35f),   // yellow-ish
+            Vector3f(0.40f, 0.55f, 0.75f)    // blue
+        };
+
+        for (int s = 0; s < numSchools; s++) {
+            Vector3f center(U(rng) * 4.f, U(rng) * 1.5f, -3.f + U(rng) * 3.f);
+            schoolGoals.push_back(center);
+
+            for (int i = 0; i < fishPerSchool; i++) {
+                Boid b;
+                b.pos = center + Vector3f(U(rng), U(rng) * 0.5f, U(rng));
+                b.vel = Vector3f(0.8f, 0.f, 0.f) + Vector3f(U(rng), U(rng) * 0.2f, U(rng)) * 0.3f;
+                b.scale = 0.25f + 0.03f * U(rng);   // slight size variation
+                b.school = s;
+                b.mesh = Add_Fish_Object();
+
+                Vector3f c = colors[s % colors.size()];
+                b.mesh->Set_Ka(c * 0.5f);
+                b.mesh->Set_Kd(c);
+                b.mesh->Set_Ks(Vector3f(0.6f, 0.6f, 0.6f));
+                b.mesh->Set_Shininess(48);
+                b.mesh->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("fish"));
+
+                boids.push_back(b);
+            }
+        }
+        Update_Fish_Matrices();
+    }
+
+    //// One simulation step of the boids
+    void Update_Boids(float dt)
+    {
+        const float neighborRadius = 1.2f;
+        const float separationRadius = 0.75f;
+        const float wSep = 2.5f, wAli = 1.0f, wCoh = 0.9f;
+        const float wGoal = 0.25f, wBounds = 2.0f;
+        const float minSpeed = 0.6f, maxSpeed = 1.4f;
+        const Vector3f boxMin(-7.f, -2.5f, -8.f), boxMax(7.f, 2.5f, 2.f);
+
+        //// Each school's goal loops slowly through the scene
+        for (int s = 0; s < (int)schoolGoals.size(); s++) {
+            float ph = s * 2.1f;
+            schoolGoals[s] = Vector3f(5.f * sin(0.15f * lastTime + ph),
+                                      1.2f * sin(0.23f * lastTime + ph * 1.3f),
+                                      -3.f + 4.f * cos(0.15f * lastTime + ph));
+        }
+
+        //// Compute every acceleration first, then move everyone at once
+        std::vector<Vector3f> accel(boids.size(), Vector3f::Zero());
+
+        for (int i = 0; i < (int)boids.size(); i++) {
+            const Boid& b = boids[i];
+            Vector3f sep = Vector3f::Zero();
+            Vector3f ali = Vector3f::Zero();
+            Vector3f coh = Vector3f::Zero();
+            int count = 0;
+
+            for (int j = 0; j < (int)boids.size(); j++) {
+                if (j == i || boids[j].school != b.school) continue;
+                Vector3f d = boids[j].pos - b.pos;
+                float dist = d.norm();
+                if (dist < neighborRadius) {
+                    ali += boids[j].vel;
+                    coh += boids[j].pos;
+                    count++;
+                    if (dist < separationRadius && dist > 1e-4f)
+                        sep -= d / (dist * dist);   // stronger when closer
+                }
+            }
+
+            Vector3f a = wSep * sep;
+            if (count > 0) {
+                ali = ali / (float)count - b.vel;   // steer toward average heading
+                coh = coh / (float)count - b.pos;   // steer toward local center
+                a += wAli * ali + wCoh * coh;
+            }
+
+            //// Follow the school's goal
+            a += wGoal * (schoolGoals[b.school] - b.pos);
+
+            //// Push back inside the box
+            for (int k = 0; k < 3; k++) {
+                if (b.pos(k) < boxMin(k)) a(k) += wBounds * (boxMin(k) - b.pos(k));
+                if (b.pos(k) > boxMax(k)) a(k) += wBounds * (boxMax(k) - b.pos(k));
+            }
+
+            accel[i] = a;
+        }
+
+        //// Integrate
+        for (int i = 0; i < (int)boids.size(); i++) {
+            Boid& b = boids[i];
+            b.vel += accel[i] * dt;
+            b.vel.y() *= (1.f - 1.5f * dt);   // keep fish mostly level
+
+            float speed = b.vel.norm();
+            if (speed > maxSpeed) b.vel *= maxSpeed / speed;
+            else if (speed < minSpeed) b.vel *= minSpeed / std::max(speed, 1e-4f);
+
+            b.pos += b.vel * dt;
+        }
+    }
+
+    //// Point each fish along its velocity and place it at its position
+    void Update_Fish_Matrices()
+    {
+        for (auto& b : boids) {
+            Vector3f f = b.vel.normalized();                          // forward (nose = +x)
+            Vector3f z = f.cross(Vector3f(0.f, 1.f, 0.f)).normalized(); // side
+            Vector3f y = z.cross(f);                                  // up
+            float s = b.scale;
+
+            Matrix4f m;
+            m << f.x() * s, y.x() * s, z.x() * s, b.pos.x(),
+                 f.y() * s, y.y() * s, z.y() * s, b.pos.y(),
+                 f.z() * s, y.z() * s, z.z() * s, b.pos.z(),
+                 0.f,       0.f,       0.f,       1.f;
+            b.mesh->Set_Model_Matrix(m);
+        }
+    }
+
     //// Go to next frame
     virtual void Toggle_Next_Frame()
     {
+        float now = GLfloat(clock() - startTime) / CLOCKS_PER_SEC;
+        float dt = std::min(now - lastTime, 0.05f);   // cap the step if a frame lags
+        lastTime = now;
+        Update_Boids(dt);
+        Update_Fish_Matrices();
         for (auto &mesh_obj : mesh_object_array)
             mesh_obj->setTime(GLfloat(clock() - startTime) / CLOCKS_PER_SEC);
 

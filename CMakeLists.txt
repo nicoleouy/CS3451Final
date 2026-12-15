@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.5.1)
 
 #initialize project
-set(proj_name a9)
+set(proj_name final)
 project(${proj_name})
 
 #set paths
