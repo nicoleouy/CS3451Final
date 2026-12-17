@@ -22,11 +22,42 @@
 #define CLOCKS_PER_SEC 100000
 #endif
 
+// Draw light after the bodies, testing scene depth without writing to it.
+class JellyGlow : public OpenGLTriangleMesh
+{
+public:
+    void Display() const override
+    {
+        GLboolean depthWrite;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
+        const GLboolean blending = glIsEnabled(GL_BLEND);
+        GLint src, dst;
+        glGetIntegerv(GL_BLEND_SRC_RGB, &src);
+        glGetIntegerv(GL_BLEND_DST_RGB, &dst);
+        glDepthMask(GL_FALSE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        OpenGLTriangleMesh::Display();
+        glBlendFunc(src, dst);
+        if (!blending) glDisable(GL_BLEND);
+        glDepthMask(depthWrite);
+    }
+};
+
 class MyDriver : public OpenGLViewer
 {
     std::vector<OpenGLTriangleMesh *> mesh_object_array;
     OpenGLBgEffect *bgEffect = nullptr;
     OpenGLSkybox *skybox = nullptr;
+    // Irregular offsets along, across and behind the school center.
+    const std::vector<Vector3f> swarmOffsets = {
+        {0,0,0}, {0.94f,-1.19f,-1.24f}, {-1.37f,0.85f,-1.13f},
+        {1.23f,0.54f,-1.16f}, {-0.87f,-0.45f,1.46f}, {0.24f,1.5f,1.08f},
+        {-1.94f,-1.01f,-0.53f}, {1.36f,-0.81f,0.85f}, {-1.92f,0.93f,0.78f},
+        {2.26f,0.63f,0.26f}
+    };
+    std::vector<OpenGLTriangleMesh*> jellies;
+    std::vector<JellyGlow*> glows;
     clock_t startTime;
     struct Boid {
         Vector3f pos;
@@ -67,6 +98,8 @@ public:
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/terrain.vert", "shaders/terrain.frag", "terrain");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/skybox.vert", "shaders/skybox.frag", "skybox");
         OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/fish.vert", "shaders/fish.frag", "fish");
+        OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/jellyfish.vert", "shaders/jellyfish.frag", "jellyfish");
+        OpenGLShaderLibrary::Instance()->Add_Shader_From_File("shaders/billboard.vert", "shaders/jelly_glow.frag", "jelly_glow");
 
         //// Load all the textures you need for the scene
         //// In the function call of Add_Shader_From_File(), we specify two names:
@@ -139,7 +172,40 @@ public:
         //fish and schools
         //// Schools of fish (boids)
         Add_Schools(3, 25);
-        //jellyfish
+        auto jellyfish = Add_Obj_Mesh_Object("obj/jellyfish.obj");
+        if (jellyfish) {
+            // Fit any upright OBJ to the local coordinates used by the bell and tentacle shader.
+            auto& vertices = jellyfish->mesh.Vertices();
+            Vector3 low = vertices.front(), high = low;
+            for (const auto& v : vertices) {
+                low = low.cwiseMin(v);
+                high = high.cwiseMax(v);
+            }
+            Vector3 base = (low + high) * 0.5f;
+            base.y() = low.y();
+            const auto height = high.y() - low.y();
+            if (height > 0) {
+                for (auto& v : vertices)
+                    v = (v - base) * (0.4f / height);
+            }
+            for (size_t i = 0; i < swarmOffsets.size(); ++i) {
+                auto body = i == 0 ? jellyfish : Add_Tri_Mesh_Object(vertices, jellyfish->mesh.Elements());
+                body->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("jellyfish"));
+                jellies.push_back(body);
+            }
+            for (size_t i = 0; i < jellies.size(); ++i) {
+                auto glow = Add_Interactive_Object<JellyGlow>();
+                glow->mesh.Vertices() = {Vector3(-1,-1,0), Vector3(1,-1,0), Vector3(1,1,0), Vector3(-1,1,0)};
+                glow->mesh.Elements() = {Vector3i(0,1,2), Vector3i(0,2,3)};
+                glow->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("jelly_glow"));
+                Set_Polygon_Mode(glow, PolygonMode::Fill);
+                Set_Shading_Mode(glow, ShadingMode::None);
+                glow->Set_Data_Refreshed();
+                glow->Initialize();
+                glows.push_back(glow);
+            }
+            Update_Jellyfish(0.f);
+        }
 
 
         //// This for-loop updates the rendering model for each object on the list
@@ -155,12 +221,17 @@ public:
     //// add mesh object by reading an .obj file
     OpenGLTriangleMesh *Add_Obj_Mesh_Object(std::string obj_file_name)
     {
-        auto mesh_obj = Add_Interactive_Object<OpenGLTriangleMesh>();
         Array<std::shared_ptr<TriangleMesh<3>>> meshes;
-        // Obj::Read_From_Obj_File(obj_file_name, meshes);
-        Obj::Read_From_Obj_File_Discrete_Triangles(obj_file_name, meshes);
-
+        Obj::Read_From_Obj_File(obj_file_name, meshes);
+        if (meshes.empty() || meshes[0]->Vertices().empty()) {
+            std::cerr << "Could not load " << obj_file_name << std::endl;
+            return nullptr;
+        }
+        auto mesh_obj = Add_Interactive_Object<OpenGLTriangleMesh>();
         mesh_obj->mesh = *meshes[0];
+        // The OBJ uses separate indices. Regenerate per-vertex data for the indexed mesh.
+        mesh_obj->mesh.Normals().clear();
+        mesh_obj->mesh.Uvs().clear();
         std::cout << "load tri_mesh from obj file, #vtx: " << mesh_obj->mesh.Vertices().size() << ", #ele: " << mesh_obj->mesh.Elements().size() << std::endl;
 
         mesh_object_array.push_back(mesh_obj);
@@ -182,6 +253,7 @@ public:
         //// Build a low-poly fish procedurally. Nose points +x, total length ~1.
     OpenGLTriangleMesh* Add_Fish_Object()
     {
+        constexpr double pi = 3.141592653589793;
         std::vector<Vector3> vertices;
         std::vector<Vector3i> elements;
 
@@ -195,11 +267,11 @@ public:
         for (int i = 1; i <= rings; i++) {
             double t = (double)i / rings;
             double x = 0.5 - 0.8 * t;
-            double profile = sin(M_PI * pow(t, 0.6));
+            double profile = sin(pi * pow(t, 0.6));
             double h = 0.18 * profile + 0.02;
             double w = 0.07 * profile + 0.01;
             for (int j = 0; j < segs; j++) {
-                double a = 2.0 * M_PI * j / segs;
+                double a = 2.0 * pi * j / segs;
                 vertices.push_back(Vector3(x, h * sin(a), w * cos(a)));
             }
         }
@@ -376,6 +448,51 @@ public:
         }
     }
 
+    void Update_Jellyfish(float now)
+    {
+        // One 28-second orbit. Positive sine brings the ascending swarm forward.
+        const Vector3f rise(4.4f, 2.45f, 0.f);
+        const Vector3f towardCamera(0.f, 0.f, 5.f);
+        const Vector3f side = rise.cross(towardCamera).normalized();
+        const Vector3f along = rise.normalized();
+        // Roll and expand together. Rotation preserves the initial 1.64+
+        // spacing, and individual sway removes at most 0.20 (diameter <= 1.36).
+        auto positionAt = [&](const Vector3f& offset, float time) -> Vector3f {
+            const float phase = time * (6.2831853f / 28.f);
+            const Vector3f center = -rise * std::cos(phase) + towardCamera * (std::sin(phase) - 1.f);
+            const float roll = 0.16f*time + 0.22f*std::sin(0.39f*time);
+            const float c = std::cos(roll), s = std::sin(roll);
+            const float spread = 1.07f + 0.07f*std::sin(0.65f*time);
+            const float wave = 0.10f*std::sin(0.85f*time - offset.x() + offset.z());
+            return center + spread * (along * offset.x()
+                + side * (c*offset.y() - s*offset.z())
+                + Vector3f(0.f, 0.f, s*offset.y() + c*offset.z())) + side * wave;
+        };
+        for (size_t i = 0; i < jellies.size(); ++i) {
+            auto* jelly = jellies[i];
+            const auto& offset = swarmOffsets[i];
+            // Let contractions travel from the front of the cluster to the back.
+            const float pulseTime = now + 0.38f*offset.x() + 0.12f*offset.z();
+            jelly->setTime(pulseTime);
+            const float targetHeight = 1.05f - 0.05f * std::abs(offset.x());
+            const float scale = targetHeight / 0.4f;
+            Matrix4f m = Matrix4f::Identity();
+            const Vector3f center = positionAt(offset, now);
+            const Vector3f velocity = positionAt(offset, now + 0.05f) - positionAt(offset, now - 0.05f);
+            const Vector3f forward = velocity.normalized();
+            const Vector3f back = side.cross(forward).normalized();
+            m.block<3,1>(0,0) = scale * forward.cross(back);
+            m.block<3,1>(0,1) = scale * forward;
+            m.block<3,1>(0,2) = scale * back;
+            m.block<3,1>(0,3) = center - 0.2f * scale * forward;
+            jelly->Set_Model_Matrix(m);
+            Matrix4f glow = Matrix4f::Identity();
+            glow.block<3,3>(0,0) *= targetHeight * (0.95f + 0.06f * std::sin(2.4f*pulseTime));
+            glow.block<3,1>(0,3) = center + 0.28f * targetHeight * forward;
+            glows[i]->Set_Model_Matrix(glow);
+        }
+    }
+
     //// Go to next frame
     virtual void Toggle_Next_Frame()
     {
@@ -385,7 +502,8 @@ public:
         Update_Boids(dt);
         Update_Fish_Matrices();
         for (auto &mesh_obj : mesh_object_array)
-            mesh_obj->setTime(GLfloat(clock() - startTime) / CLOCKS_PER_SEC);
+            mesh_obj->setTime(now);
+        Update_Jellyfish(now);
 
         if (bgEffect){
             bgEffect->setResolution((float)Win_Width(), (float)Win_Height());
