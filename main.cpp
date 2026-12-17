@@ -49,13 +49,7 @@ class MyDriver : public OpenGLViewer
     std::vector<OpenGLTriangleMesh *> mesh_object_array;
     OpenGLBgEffect *bgEffect = nullptr;
     OpenGLSkybox *skybox = nullptr;
-    // Irregular offsets along, across and behind the school center.
-    const std::vector<Vector3f> swarmOffsets = {
-        {0,0,0}, {0.94f,-1.19f,-1.24f}, {-1.37f,0.85f,-1.13f},
-        {1.23f,0.54f,-1.16f}, {-0.87f,-0.45f,1.46f}, {0.24f,1.5f,1.08f},
-        {-1.94f,-1.01f,-0.53f}, {1.36f,-0.81f,0.85f}, {-1.92f,0.93f,0.78f},
-        {2.26f,0.63f,0.26f}
-    };
+    static constexpr int jellyfishCount = 3;
     std::vector<OpenGLTriangleMesh*> jellies;
     std::vector<JellyGlow*> glows;
     clock_t startTime;
@@ -174,7 +168,7 @@ public:
         Add_Schools(3, 25);
         auto jellyfish = Add_Obj_Mesh_Object("obj/jellyfish.obj");
         if (jellyfish) {
-            // Fit any upright OBJ to the local coordinates used by the bell and tentacle shader.
+            //fit any upright OBJ to the local coordinates used by the bell and tentacle shader.
             auto& vertices = jellyfish->mesh.Vertices();
             Vector3 low = vertices.front(), high = low;
             for (const auto& v : vertices) {
@@ -188,7 +182,7 @@ public:
                 for (auto& v : vertices)
                     v = (v - base) * (0.4f / height);
             }
-            for (size_t i = 0; i < swarmOffsets.size(); ++i) {
+            for (size_t i = 0; i < jellyfishCount; ++i) {
                 auto body = i == 0 ? jellyfish : Add_Tri_Mesh_Object(vertices, jellyfish->mesh.Elements());
                 body->Add_Shader_Program(OpenGLShaderLibrary::Get_Shader("jellyfish"));
                 jellies.push_back(body);
@@ -450,40 +444,32 @@ public:
 
     void Update_Jellyfish(float now)
     {
-        // One 28-second orbit. Positive sine brings the ascending swarm forward.
-        const Vector3f rise(4.4f, 2.45f, 0.f);
-        const Vector3f towardCamera(0.f, 0.f, 5.f);
-        const Vector3f side = rise.cross(towardCamera).normalized();
-        const Vector3f along = rise.normalized();
-        // Roll and expand together. Rotation preserves the initial 1.64+
-        // spacing, and individual sway removes at most 0.20 (diameter <= 1.36).
-        auto positionAt = [&](const Vector3f& offset, float time) -> Vector3f {
-            const float phase = time * (6.2831853f / 28.f);
-            const Vector3f center = -rise * std::cos(phase) + towardCamera * (std::sin(phase) - 1.f);
-            const float roll = 0.16f*time + 0.22f*std::sin(0.39f*time);
-            const float c = std::cos(roll), s = std::sin(roll);
-            const float spread = 1.07f + 0.07f*std::sin(0.65f*time);
-            const float wave = 0.10f*std::sin(0.85f*time - offset.x() + offset.z());
-            return center + spread * (along * offset.x()
-                + side * (c*offset.y() - s*offset.z())
-                + Vector3f(0.f, 0.f, s*offset.y() + c*offset.z())) + side * wave;
-        };
+        // Shared sway keeps the trio together. Individual motion leaves at
+        // least 3.14 units between centers, beyond the largest combined radii.
+        constexpr float heights[jellyfishCount] = {1.57f, 2.70f, 2.00f};
+        const float sway = 0.46f * std::sin(0.4f * now);
         for (size_t i = 0; i < jellies.size(); ++i) {
             auto* jelly = jellies[i];
-            const auto& offset = swarmOffsets[i];
-            // Let contractions travel from the front of the cluster to the back.
-            const float pulseTime = now + 0.38f*offset.x() + 0.12f*offset.z();
+            const float lane = float(i) - 1.f;
+            const float phase = 1.7f * lane;
+            const float pulseTime = now + 0.45f * lane;
             jelly->setTime(pulseTime);
-            const float targetHeight = 1.05f - 0.05f * std::abs(offset.x());
+            const float targetHeight = heights[i];
             const float scale = targetHeight / 0.4f;
+            const float x = 3.4f * lane + sway + 0.13f * std::sin(0.6f * now + phase);
+            const float y = (i == 1 ? 0.55f : -0.32f)
+                          + 0.62f * std::sin(0.5f * now + phase)
+                          + 0.06f * std::sin(2.4f * pulseTime);
+            const Vector3f center(x, y, -1.f);
+
+            // Lean into the sideways motion without flipping when descending.
+            const float tilt = 0.19f * std::cos(0.4f * now)
+                             + 0.08f * std::cos(0.6f * now + phase);
+            const Vector3f forward(std::sin(tilt), std::cos(tilt), 0.f);
             Matrix4f m = Matrix4f::Identity();
-            const Vector3f center = positionAt(offset, now);
-            const Vector3f velocity = positionAt(offset, now + 0.05f) - positionAt(offset, now - 0.05f);
-            const Vector3f forward = velocity.normalized();
-            const Vector3f back = side.cross(forward).normalized();
-            m.block<3,1>(0,0) = scale * forward.cross(back);
+            m.block<3,1>(0,0) = scale * Vector3f(forward.y(), -forward.x(), 0.f);
             m.block<3,1>(0,1) = scale * forward;
-            m.block<3,1>(0,2) = scale * back;
+            m(2,2) = scale;
             m.block<3,1>(0,3) = center - 0.2f * scale * forward;
             jelly->Set_Model_Matrix(m);
             Matrix4f glow = Matrix4f::Identity();
