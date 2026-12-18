@@ -254,10 +254,8 @@ public:
         const int rings = 10;
         const int segs = 8;
 
-        //// Nose tip (index 0)
         vertices.push_back(Vector3(0.5, 0, 0));
 
-        //// Body rings: t goes 0 (nose) -> 1 (tail base), x goes 0.5 -> -0.3
         for (int i = 1; i <= rings; i++) {
             double t = (double)i / rings;
             double x = 0.5 - 0.8 * t;
@@ -270,14 +268,11 @@ public:
             }
         }
 
-        //// Index of vertex j on ring i (rings numbered 1..rings)
         auto ring = [&](int i, int j) { return 1 + (i - 1) * segs + (j % segs); };
 
-        //// Nose cone
         for (int j = 0; j < segs; j++)
             elements.push_back(Vector3i(0, ring(1, j), ring(1, j + 1)));
 
-        //// Body: two triangles between each pair of neighboring rings
         for (int i = 1; i < rings; i++) {
             for (int j = 0; j < segs; j++) {
                 int a = ring(i, j), b = ring(i, j + 1);
@@ -287,13 +282,11 @@ public:
             }
         }
 
-        //// Close the tail end of the body
         int tailCenter = (int)vertices.size();
         vertices.push_back(Vector3(-0.3, 0, 0));
         for (int j = 0; j < segs; j++)
             elements.push_back(Vector3i(ring(rings, j), tailCenter, ring(rings, j + 1)));
 
-        //// Forked tail fin (flat, in the z = 0 plane)
         int tb = (int)vertices.size();
         vertices.push_back(Vector3(-0.28,  0.03, 0));
         vertices.push_back(Vector3(-0.28, -0.03, 0));
@@ -304,7 +297,6 @@ public:
         elements.push_back(Vector3i(tb + 0, tb + 4, tb + 1));
         elements.push_back(Vector3i(tb + 1, tb + 4, tb + 3));
 
-        //// Dorsal fin
         int df = (int)vertices.size();
         vertices.push_back(Vector3( 0.20, 0.17, 0));
         vertices.push_back(Vector3(-0.10, 0.09, 0));
@@ -314,15 +306,14 @@ public:
         return Add_Tri_Mesh_Object(vertices, elements);
     }
 
-        //// Create the fish and give each one a random start near its school's center
     void Add_Schools(int numSchools, int fishPerSchool)
     {
         std::mt19937 rng(7);
         std::uniform_real_distribution<float> U(-1.f, 1.f);
         std::vector<Vector3f> colors = {
-            Vector3f(0.55f, 0.65f, 0.70f),   // silver-blue
-            Vector3f(0.70f, 0.60f, 0.35f),   // yellow-ish
-            Vector3f(0.40f, 0.55f, 0.75f)    // blue
+            Vector3f(0.55f, 0.65f, 0.70f),
+            Vector3f(0.70f, 0.60f, 0.35f),
+            Vector3f(0.40f, 0.55f, 0.75f)
         };
 
         for (int s = 0; s < numSchools; s++) {
@@ -333,7 +324,7 @@ public:
                 Boid b;
                 b.pos = center + Vector3f(U(rng), U(rng) * 0.5f, U(rng));
                 b.vel = Vector3f(0.8f, 0.f, 0.f) + Vector3f(U(rng), U(rng) * 0.2f, U(rng)) * 0.3f;
-                b.scale = 0.25f + 0.03f * U(rng);   // slight size variation
+                b.scale = 0.25f + 0.03f * U(rng);
                 b.school = s;
                 b.mesh = Add_Fish_Object();
 
@@ -360,7 +351,6 @@ public:
         const float minSpeed = 0.6f, maxSpeed = 1.4f;
         const Vector3f boxMin(-7.f, -2.5f, -8.f), boxMax(7.f, 2.5f, 2.f);
 
-        //// Each school's goal loops slowly through the scene
         for (int s = 0; s < (int)schoolGoals.size(); s++) {
             float ph = s * 2.1f;
             schoolGoals[s] = Vector3f(5.f * sin(0.15f * lastTime + ph),
@@ -368,7 +358,6 @@ public:
                                       -3.f + 4.f * cos(0.15f * lastTime + ph));
         }
 
-        //// Compute every acceleration first, then move everyone at once
         std::vector<Vector3f> accel(boids.size(), Vector3f::Zero());
 
         for (int i = 0; i < (int)boids.size(); i++) {
@@ -387,21 +376,19 @@ public:
                     coh += boids[j].pos;
                     count++;
                     if (dist < separationRadius && dist > 1e-4f)
-                        sep -= d / (dist * dist);   // stronger when closer
+                        sep -= d / (dist * dist);
                 }
             }
 
             Vector3f a = wSep * sep;
             if (count > 0) {
-                ali = ali / (float)count - b.vel;   // steer toward average heading
-                coh = coh / (float)count - b.pos;   // steer toward local center
+                ali = ali / (float)count - b.vel;
+                coh = coh / (float)count - b.pos;
                 a += wAli * ali + wCoh * coh;
             }
 
-            //// Follow the school's goal
             a += wGoal * (schoolGoals[b.school] - b.pos);
 
-            //// Push back inside the box
             for (int k = 0; k < 3; k++) {
                 if (b.pos(k) < boxMin(k)) a(k) += wBounds * (boxMin(k) - b.pos(k));
                 if (b.pos(k) > boxMax(k)) a(k) += wBounds * (boxMax(k) - b.pos(k));
@@ -410,12 +397,10 @@ public:
             accel[i] = a;
         }
 
-        //// Integrate
         for (int i = 0; i < (int)boids.size(); i++) {
             Boid& b = boids[i];
             b.vel += accel[i] * dt;
-            b.vel.y() *= (1.f - 1.5f * dt);   // keep fish mostly level
-
+            b.vel.y() *= (1.f - 1.5f * dt);
             float speed = b.vel.norm();
             if (speed > maxSpeed) b.vel *= maxSpeed / speed;
             else if (speed < minSpeed) b.vel *= minSpeed / std::max(speed, 1e-4f);
@@ -428,9 +413,9 @@ public:
     void Update_Fish_Matrices()
     {
         for (auto& b : boids) {
-            Vector3f f = b.vel.normalized();                          // forward (nose = +x)
-            Vector3f z = f.cross(Vector3f(0.f, 1.f, 0.f)).normalized(); // side
-            Vector3f y = z.cross(f);                                  // up
+            Vector3f f = b.vel.normalized();
+            Vector3f z = f.cross(Vector3f(0.f, 1.f, 0.f)).normalized();
+            Vector3f y = z.cross(f);
             float s = b.scale;
 
             Matrix4f m;
@@ -483,7 +468,7 @@ public:
     virtual void Toggle_Next_Frame()
     {
         float now = GLfloat(clock() - startTime) / CLOCKS_PER_SEC;
-        float dt = std::min(now - lastTime, 0.05f);   // cap the step if a frame lags
+        float dt = std::min(now - lastTime, 0.05f); // cap the step if a frame lags
         lastTime = now;
         Update_Boids(dt);
         Update_Fish_Matrices();
